@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  canonicalCategory,
+  categoryLabel,
   chooseSeeds,
+  cleanHikeDetails,
   formatDay,
   formatMonth,
   groupVisitsByMonth,
   initials,
+  isHikeCategory,
   isValidVisitDate,
   normalizeTag,
+  parseHikeDetails,
   placeToCandidate,
   seedReason,
   seedSearch,
@@ -30,6 +35,7 @@ const place = (id: string, overrides: Partial<Place> = {}): Place => ({
   name: `Place ${id}`,
   address: "",
   category: "",
+  country_code: null,
   lat: null,
   lng: null,
   google_maps_url: null,
@@ -45,6 +51,7 @@ const visit = (id: string, place_id: string, visited_on: string): Visit => ({
   visited_on,
   added_by: "a",
   created_at: `${visited_on}T12:00:00Z`,
+  hike_details: null,
 });
 
 const rating = (
@@ -192,6 +199,60 @@ describe("chooseSeeds", () => {
     expect(seedSearch({ place: place("x", { category: "Place" }), tags: [] })).toBeNull();
     expect(seedSearch({ place: place("x", { category: "" }), tags: ["quiet"] })).toEqual({ query: "quiet" });
   });
+
+  it("uses only my own ratings in a personal space, including hike history", () => {
+    const data = {
+      members: [member("a")],
+      places: [
+        place("p1", { name: "Mountain Loop", category: "hike" }),
+        place("p2", { name: "Low Score" }),
+        place("p3", { name: "Would Return", category: "Cafe" }),
+        place("p4", { name: "Hard No" }),
+      ],
+      visits: [
+        visit("v1", "p1", "2026-11-01"),
+        visit("v2", "p2", "2026-11-02"),
+        visit("v3", "p3", "2026-11-03"),
+        visit("v4", "p4", "2026-11-04"),
+      ],
+      ratings: [
+        rating("v1", "a", 5, null),
+        rating("v2", "a", 3, null),
+        rating("v1", "b", 5, "yes"),
+        rating("v3", "a", 2, "yes"),
+        rating("v4", "a", 5, "no"),
+      ],
+      tags: [] as Tag[],
+      visitTags: [] as VisitTag[],
+    };
+    const seeds = chooseSeeds(data, 10, "personal");
+    expect(seeds.map((seed) => seed.place.id)).toEqual(["p3", "p1"]);
+    const mountain = seeds.find((seed) => seed.place.id === "p1")!;
+    expect(seedReason(mountain, "personal")).toBe("Because you liked Mountain Loop");
+    expect(seedSearch(mountain)).toEqual({ query: "hiking", osmTags: ["route:hiking"] });
+  });
+
+  it("keeps hike history out of shared suggestions", () => {
+    const data = buildData();
+    data.places = [
+      ...data.places,
+      place("p-hike", { name: "Summit Trail", category: "hike" }),
+    ];
+    data.visits = [
+      ...data.visits,
+      visit("v-hike", "p-hike", "2026-11-21"),
+      visit("v-hike-2", "p-hike", "2026-11-22"),
+    ];
+    data.ratings = [
+      ...data.ratings,
+      rating("v-hike", "a", 5, "yes"),
+      rating("v-hike", "b", 5, "yes"),
+      rating("v-hike-2", "a", 5, "yes"),
+      rating("v-hike-2", "b", 5, "yes"),
+    ];
+    expect(chooseSeeds(data, 10).map((seed) => seed.place.id)).not.toContain("p-hike");
+    expect(chooseSeeds(data, 10, "personal").map((seed) => seed.place.id)).toContain("p-hike");
+  });
 });
 
 describe("small helpers", () => {
@@ -236,6 +297,7 @@ describe("small helpers", () => {
         name: "Kettle",
         address: "1 Mill Lane",
         category: "Coffee shop",
+        country_code: "GB",
         lat: 51.4,
         lng: -2.5,
         google_maps_url: "https://maps.example/1",
@@ -246,10 +308,30 @@ describe("small helpers", () => {
       name: "Kettle",
       address: "1 Mill Lane",
       category: "Coffee shop",
+      countryCode: "GB",
       lat: 51.4,
       lng: -2.5,
       mapsUrl: "https://maps.example/1",
     });
+  });
+
+  it("normalises categories and cleans hike details", () => {
+    expect(canonicalCategory("Cafe")).toBe("cafe");
+    expect(canonicalCategory("Hike")).toBe("hike");
+    expect(canonicalCategory("Swimming Pool")).toBe("Swimming Pool");
+    expect(categoryLabel("hike")).toBe("Hike");
+    expect(isHikeCategory("Hike")).toBe(true);
+    expect(isHikeCategory("Peak")).toBe(false);
+    expect(cleanHikeDetails({ distance: " 8 km ", difficulty: " ", summited: false })).toEqual({
+      distance: "8 km",
+      summited: false,
+    });
+    expect(cleanHikeDetails({ difficulty: "  " })).toBeNull();
+    expect(parseHikeDetails({ trail_name: "Ridge", summited: false, junk: 1 })).toEqual({
+      trail_name: "Ridge",
+      summited: false,
+    });
+    expect(parseHikeDetails(["not", "an", "object"])).toBeNull();
   });
 
   it("builds initials and would-return wording", () => {

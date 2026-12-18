@@ -108,7 +108,8 @@ function SuggestionCard({
 }
 
 export function SuggestClient() {
-  const { spaceId } = useApp();
+  const { spaceId, spaceKind } = useApp();
+  const personal = spaceKind === "personal";
   const query = useSpaceData(spaceId);
   const invalidate = useInvalidateSpace(spaceId);
   const fieldId = useId();
@@ -163,7 +164,7 @@ export function SuggestClient() {
 
   const similar = useQuery({
     queryKey: ["similar-suggestions", spaceId],
-    queryFn: () => postJson<SuggestionsResponse>("/api/suggestions"),
+    queryFn: () => postJson<SuggestionsResponse>("/api/suggestions", { spaceId }),
     enabled: tab === "similar",
     retry: false,
     staleTime: 2 * 60_000,
@@ -171,7 +172,9 @@ export function SuggestClient() {
 
   const search = useMutation({
     mutationFn: (body: { query: string; near?: NearPayload; includeLogged: false }) =>
-      postJson<{ results: PlaceCandidate[] }>("/api/places/search", body).then((payload) => payload.results),
+      postJson<{ results: PlaceCandidate[] }>("/api/places/search", { ...body, spaceId }).then(
+        (payload) => payload.results,
+      ),
   });
 
   function getBrowserLocation(): Promise<NearPayload> {
@@ -261,7 +264,7 @@ export function SuggestClient() {
             Where to <span className="text-stamp italic">next.</span>
           </>
         }
-        sub="Places come from free OpenStreetMap data and get checked against your log first. Nothing is saved until you add it to Up next."
+        sub={`Places come from free OpenStreetMap data and get checked against ${personal ? "this personal space" : "this shared space"} first. Nothing is saved until you add it to Up next.`}
       />
 
       <div role="tablist" aria-label="Ways to find places" className="mb-6 flex flex-wrap gap-2">
@@ -297,9 +300,9 @@ export function SuggestClient() {
             <div className="max-w-xl">
               <h2 className="font-display text-[1.75rem] leading-none font-medium">From your favourites</h2>
               <p className="mt-2 text-[15px] leading-relaxed text-ink-soft">
-                We look at stops you both rated 4 or more (or both said you&apos;d go back to), take the category and
-                tags you gave them, then search OpenStreetMap within about 5 km for similar places you haven&apos;t
-                logged.
+                {personal
+                  ? "We look at stops you rated 4 or more (or said you'd go back to), take the category and tags you gave them, then search OpenStreetMap within about 5 km for similar places you haven't logged."
+                  : "We look at stops you both rated 4 or more (or both said you'd go back to), take the category and tags you gave them, then search OpenStreetMap within about 5 km for similar places you haven't logged. Hike history never feeds shared suggestions."}
               </p>
             </div>
             {similar.data && similar.data.seeds.length > 0 ? (
@@ -331,9 +334,13 @@ export function SuggestClient() {
           {similar.data && similar.data.seeds.length === 0 ? (
             <EmptyState
               doodle="compass"
-              kicker="Not enough shared favourites yet"
-              title="We need a place you both liked first."
-              body="Once you've both rated a stop 4 or 5 — or both said you'd go back — we'll read its tags and category and look for similar places nearby. A stop you both said no to won't be used."
+              kicker={personal ? "Not enough favourites yet" : "Not enough shared favourites yet"}
+              title={personal ? "Rate a stop 4 or 5 first." : "We need a place you both liked first."}
+              body={
+                personal
+                  ? "Once you've rated a stop 4 or 5 — or said you'd go back — we'll read its category and tags and look for similar places nearby. Stops you said no to won't be used."
+                  : "Once you've both rated a stop 4 or 5 — or both said you'd go back — we'll read its tags and category and look for similar places nearby. A stop you both said no to won't be used, and hikes only feed Me."
+              }
             >
               <Link href="/app" className="btn btn-ink">
                 Back to the log
@@ -360,7 +367,7 @@ export function SuggestClient() {
                 <EmptyState
                   doodle="compass"
                   title="Nothing new nearby — yet."
-                  body="We looked around your favourites, but everywhere similar is already in your log. Try a keyword search for a different mood."
+                  body="We looked around your favourites, but everywhere similar is already in this space. Try a keyword search for a different mood."
                 >
                   <button type="button" className="btn btn-ink" onClick={() => setTab("search")}>
                     Search by keyword
@@ -389,7 +396,7 @@ export function SuggestClient() {
           <div className="max-w-2xl">
             <h2 className="font-display text-[1.75rem] leading-none font-medium">Search by keyword or near a spot</h2>
             <p className="mt-2 text-[15px] leading-relaxed text-ink-soft">
-              For a specific craving. We&apos;ll skip anywhere already in your log or Up next.
+              For a specific craving. We&apos;ll skip anywhere already in this space or its Up next.
             </p>
           </div>
 
@@ -541,7 +548,7 @@ export function SuggestClient() {
                   <EmptyState
                     doodle="compass"
                     title="No new places around that."
-                    body="Either OpenStreetMap came up empty or everything it found is already in your log. Try a different word, pick another area, or check your favourites instead."
+                    body="Either OpenStreetMap came up empty or everything it found is already in this space. Try a different word, pick another area, or check your favourites instead."
                   />
                 ) : (
                   <div className="grid gap-4 md:grid-cols-2">

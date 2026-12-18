@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { createClient, hasSupabaseEnv } from "@/lib/supabase/server";
+import { selectSpace } from "@/lib/space-actions";
 
 export type JoinState = { error?: string } | null;
 
@@ -23,20 +24,19 @@ export async function redeemInvite(_previous: JoinState, formData: FormData): Pr
   } = await supabase.auth.getUser();
   if (!user) return { error: "Sign in first, then open the invite link again." };
 
-  const { error } = await supabase.rpc("redeem_space_invite", { p_code: code });
-  if (error) {
-    if (/already in another space/i.test(error.message)) {
-      return { error: "You're already in a space. Waypoint keeps one shared log per person for now." };
-    }
-    if (/already full|already has two/i.test(error.message)) {
+  const { data: joinedSpaceId, error } = await supabase.rpc("redeem_space_invite", { p_code: code });
+  if (error || !joinedSpaceId) {
+    if (/already full|already has two/i.test(error?.message ?? "")) {
       return { error: "That space already has its two people." };
     }
-    if (/invalid|expired/i.test(error.message)) {
+    if (/invalid|expired/i.test(error?.message ?? "")) {
       return { error: "That invite is invalid or has expired. Ask your person for a fresh link." };
     }
-    console.error("Redeem invite failed", error.message);
+    console.error("Redeem invite failed", error?.message);
     return { error: "Couldn't join just now. Try again in a moment." };
   }
+
+  await selectSpace(joinedSpaceId);
 
   redirect("/app");
 }

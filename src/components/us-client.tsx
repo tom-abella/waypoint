@@ -1,9 +1,10 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useState, useSyncExternalStore, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import { useState, useSyncExternalStore, useTransition, type FormEvent } from "react";
 import { useApp } from "@/components/app-context";
-import { DoorIcon, PeopleIcon } from "@/components/icons";
+import { DoorIcon, PeopleIcon, PlusIcon } from "@/components/icons";
 import {
   ErrorState,
   InlineAlert,
@@ -13,16 +14,152 @@ import {
 import { signOut } from "@/lib/auth-actions";
 import {
   createInvite,
+  createSpace,
   setHidePartnerSetting,
   updateDisplayName,
 } from "@/lib/mutations";
 import { useInvalidateSpace, useSpaceData } from "@/lib/queries";
+import { selectSpace } from "@/lib/space-actions";
 import { errorText, formatDay, initials } from "@/lib/space";
+import type { SpaceSummary } from "@/lib/types";
 
 const subscribeNoop = () => () => {};
 
+function AccountCard({ email }: { email: string }) {
+  return (
+    <section aria-labelledby="account-heading" className="border-[1.5px] border-ink bg-cream p-5 sm:p-6">
+      <p className="eyebrow">Account</p>
+      <h2 id="account-heading" className="mt-1.5 font-display text-[1.6rem] leading-none font-medium">
+        Signed in as
+      </h2>
+      <p className="mt-2 truncate text-[15px] font-semibold">{email}</p>
+      <form action={signOut} className="mt-4">
+        <button type="submit" className="btn btn-paper btn-sm">
+          <DoorIcon className="h-4 w-4" />
+          Sign out
+        </button>
+      </form>
+      <p className="mt-3 text-[13px] leading-snug text-ink-soft">
+        Signs you out on this device only. Your logs stay right here.
+      </p>
+    </section>
+  );
+}
+
+function SharedSpacesCard({
+  spaces,
+  currentSpaceId,
+  displayName,
+}: {
+  spaces: SpaceSummary[];
+  currentSpaceId: string;
+  displayName: string;
+}) {
+  const router = useRouter();
+  const [newName, setNewName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [switching, startSwitch] = useTransition();
+
+  function switchTo(spaceId: string) {
+    if (spaceId === currentSpaceId || switching || creating) return;
+    startSwitch(async () => {
+      await selectSpace(spaceId);
+      router.refresh();
+    });
+  }
+
+  async function createShared(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (creating) return;
+    const name = newName.trim();
+    if (!name) {
+      setError("Give the shared space a name.");
+      return;
+    }
+    setCreating(true);
+    setError(null);
+    try {
+      const spaceId = await createSpace(name, displayName);
+      setNewName("");
+      await selectSpace(spaceId);
+      router.refresh();
+    } catch (caught) {
+      setError(errorText(caught, "Couldn't create that shared space. Try again."));
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="shared-spaces-heading" className="border-[1.5px] border-ink bg-cream p-5 shadow-card-sm sm:p-6">
+      <p className="eyebrow">Shared spaces</p>
+      <h2 id="shared-spaces-heading" className="mt-1.5 font-display text-[1.6rem] leading-none font-medium">
+        Share with your people
+      </h2>
+      <p className="mt-2 text-[14px] leading-relaxed text-ink-soft">
+        You can share more than one log — one with a partner, one with family or friends. Each stays separate.
+      </p>
+
+      {spaces.length > 0 ? (
+        <ul className="mt-4 space-y-2" aria-label="Your shared spaces">
+          {spaces.map((space) => {
+            const current = space.id === currentSpaceId;
+            return (
+              <li key={space.id} className="flex items-center justify-between gap-3 border border-ink/25 bg-paper px-3 py-2">
+                <span className="min-w-0 truncate text-[14px] font-semibold">{space.name}</span>
+                {current ? (
+                  <span className="shrink-0 font-mono text-[9.5px] tracking-[0.12em] text-ink-soft uppercase">Here</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm shrink-0"
+                    onClick={() => switchTo(space.id)}
+                    disabled={switching || creating}
+                  >
+                    Switch
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+
+      <form onSubmit={(event) => void createShared(event)} className="mt-5 border-t border-dashed border-ink/25 pt-4" noValidate>
+        <label htmlFor="new-shared-name" className="label">
+          {spaces.length > 0 ? "Start another shared space" : "Start a shared space"}
+        </label>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input
+            id="new-shared-name"
+            value={newName}
+            onChange={(event) => setNewName(event.target.value)}
+            maxLength={60}
+            placeholder="e.g. Our places"
+            className="field min-w-0 flex-1 py-2.5 text-[15px]"
+            disabled={creating}
+            autoComplete="off"
+          />
+          <button type="submit" className="btn btn-ink shrink-0" disabled={creating || !newName.trim()}>
+            <PlusIcon className="h-4 w-4" />
+            {creating ? "Creating…" : "Create"}
+          </button>
+        </div>
+        {error ? (
+          <div className="mt-3">
+            <InlineAlert>{error}</InlineAlert>
+          </div>
+        ) : null}
+      </form>
+    </section>
+  );
+}
+
 export function UsClient() {
-  const { spaceId, userId, email, spaceName, initialMembers } = useApp();
+  const { spaceId, spaceKind, userId, email, spaceName, spaces, initialMembers } = useApp();
+  const personal = spaceKind === "personal";
+  const sharedSpaces = spaces.filter((space) => space.kind === "shared");
   const query = useSpaceData(spaceId);
   const invalidate = useInvalidateSpace(spaceId);
   const origin = useSyncExternalStore(
@@ -36,6 +173,7 @@ export function UsClient() {
   const partner = members.find((member) => member.user_id !== userId);
   const isFull = members.length >= 2;
   const hide = me?.hide_partner_until_rated ?? true;
+  const displayName = me?.display_name?.trim() || "Me";
 
   const [settingBusy, setSettingBusy] = useState(false);
   const [settingError, setSettingError] = useState<string | null>(null);
@@ -49,8 +187,8 @@ export function UsClient() {
 
   const invite = useQuery({
     queryKey: ["invite", spaceId],
-    queryFn: createInvite,
-    enabled: !isFull,
+    queryFn: () => createInvite(spaceId),
+    enabled: !personal && !isFull,
     staleTime: 5 * 60_000,
     retry: false,
   });
@@ -59,7 +197,7 @@ export function UsClient() {
   const inviteLink = origin && inviteCode ? `${origin}/join/${inviteCode}` : inviteCode ? `/join/${inviteCode}` : "";
 
   async function toggleHide() {
-    if (settingBusy || !me) return;
+    if (settingBusy || !me || personal) return;
     setSettingBusy(true);
     setSettingError(null);
     try {
@@ -105,6 +243,58 @@ export function UsClient() {
     } catch {
       setCopyError("Your browser wouldn't let us copy automatically. Select the link and copy it by hand.");
     }
+  }
+
+  if (personal) {
+    return (
+      <div>
+        <PageHeader
+          eyebrow="Me"
+          title="Just yours."
+          sub="This is your personal space. Only you can see it — nothing here shows up in a shared space, another person's log, or shared suggestions."
+        />
+
+        {query.isError ? (
+          <div className="mb-6">
+            <ErrorState
+              title="Couldn't refresh your space."
+              message={query.error instanceof Error ? query.error.message : "Check your connection and try again."}
+              action={
+                <button type="button" className="btn btn-paper btn-sm" onClick={() => void query.refetch()}>
+                  Try again
+                </button>
+              }
+            />
+          </div>
+        ) : null}
+
+        <div className="grid gap-6 lg:grid-cols-[1.05fr_0.95fr] lg:items-start">
+          <section aria-labelledby="personal-note-heading" className="border-[1.5px] border-ink bg-cream p-5 shadow-card sm:p-6">
+            <p className="eyebrow">Personal space</p>
+            <h2 id="personal-note-heading" className="mt-1.5 font-display text-[2rem] leading-none font-medium tracking-[-0.015em]">
+              Only you are in here
+            </h2>
+            <p className="mt-3 text-[15px] leading-relaxed text-ink-soft">
+              Personal stops, hikes and ratings live here. There are no invite links for a personal space, and its
+              stats and suggestions never mix with anyone else&apos;s.
+            </p>
+            <p className="mt-3 text-[15px] leading-relaxed text-ink-soft">
+              Mountain hikes default to this space. Create a shared space when you want to log stops together.
+            </p>
+            {me ? (
+              <p className="mt-5 border-t border-dashed border-ink/25 pt-4 text-[14px] text-ink-soft">
+                Display name in your personal space: <span className="font-semibold text-ink">{me.display_name}</span>
+              </p>
+            ) : null}
+          </section>
+
+          <div className="space-y-6">
+            <SharedSpacesCard spaces={sharedSpaces} currentSpaceId={spaceId} displayName={displayName} />
+            <AccountCard email={email} />
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -337,22 +527,8 @@ export function UsClient() {
             </form>
           </section>
 
-          <section aria-labelledby="account-heading" className="border-[1.5px] border-ink bg-cream p-5 sm:p-6">
-            <p className="eyebrow">Account</p>
-            <h2 id="account-heading" className="mt-1.5 font-display text-[1.6rem] leading-none font-medium">
-              Signed in as
-            </h2>
-            <p className="mt-2 truncate text-[15px] font-semibold">{email}</p>
-            <form action={signOut} className="mt-4">
-              <button type="submit" className="btn btn-paper btn-sm">
-                <DoorIcon className="h-4 w-4" />
-                Sign out
-              </button>
-            </form>
-            <p className="mt-3 text-[13px] leading-snug text-ink-soft">
-              Signs you out on this device only. Your log stays right here.
-            </p>
-          </section>
+          <SharedSpacesCard spaces={sharedSpaces} currentSpaceId={spaceId} displayName={displayName} />
+          <AccountCard email={email} />
         </div>
       </div>
     </div>

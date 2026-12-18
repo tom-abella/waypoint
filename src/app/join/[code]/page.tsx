@@ -70,8 +70,7 @@ export default async function JoinInvitePage({ params }: { params: Promise<{ cod
                   <JoinButton code={code} />
                 </div>
                 <p className="mt-5 border-t border-dashed border-ink/25 pt-4 text-[13px] leading-relaxed text-ink-soft">
-                  Waypoint keeps one log per person, so if you already share one with someone else, you&apos;ll stay in
-                  that log instead.
+                  Joining adds their shared log to your spaces. You can switch between it and your personal log anytime.
                 </p>
               </>
             ) : (

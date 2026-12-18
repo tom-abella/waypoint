@@ -28,10 +28,12 @@ import {
 } from "@/lib/mutations";
 import { useInvalidateSpace, useSpaceData } from "@/lib/queries";
 import {
+  categoryLabel,
   errorText,
   formatDay,
   memberName,
   normalizeTag,
+  parseHikeDetails,
   verdictCopy,
   verdictFor,
   wouldReturnLabel,
@@ -45,20 +47,22 @@ function TakeSummary({ rating, name }: { rating: VisitRating; name: string }) {
         <Stars value={rating.rating} size="text-2xl" />
         <span className="font-mono text-[11px] tracking-[0.12em] text-ink-soft uppercase">{rating.rating} / 5</span>
       </div>
-      <p className="mt-3 flex flex-wrap items-center gap-2 text-[15px]">
-        <span className="font-semibold">Would go back?</span>
-        <span
-          className={`border px-2.5 py-1 font-mono text-[10px] tracking-[0.1em] uppercase ${
-            rating.would_return === "yes"
-              ? "border-moss/50 bg-[#e7efe6] text-moss"
-              : rating.would_return === "no"
-                ? "border-ink/30 bg-paper text-ink-soft"
-                : "border-ochre/40 bg-[#f5ead0] text-ochre"
-          }`}
-        >
-          {wouldReturnLabel[rating.would_return]}
-        </span>
-      </p>
+      {rating.would_return ? (
+        <p className="mt-3 flex flex-wrap items-center gap-2 text-[15px]">
+          <span className="font-semibold">Would go back?</span>
+          <span
+            className={`border px-2.5 py-1 font-mono text-[10px] tracking-[0.1em] uppercase ${
+              rating.would_return === "yes"
+                ? "border-moss/50 bg-[#e7efe6] text-moss"
+                : rating.would_return === "no"
+                  ? "border-ink/30 bg-paper text-ink-soft"
+                  : "border-ochre/40 bg-[#f5ead0] text-ochre"
+            }`}
+          >
+            {wouldReturnLabel[rating.would_return]}
+          </span>
+        </p>
+      ) : null}
       {rating.note ? (
         <blockquote className="mt-4 border-l-2 border-sun pl-3.5 font-display text-[1.15rem] leading-snug text-ink italic">
           &ldquo;{rating.note}&rdquo;
@@ -71,7 +75,8 @@ function TakeSummary({ rating, name }: { rating: VisitRating; name: string }) {
 }
 
 export function StopDetail({ visitId }: { visitId: string }) {
-  const { spaceId, userId, initialMembers } = useApp();
+  const { spaceId, spaceKind, userId, initialMembers } = useApp();
+  const personal = spaceKind === "personal";
   const query = useSpaceData(spaceId);
   const invalidate = useInvalidateSpace(spaceId);
   const [editing, setEditing] = useState(false);
@@ -153,6 +158,13 @@ export function StopDetail({ visitId }: { visitId: string }) {
   const hiddenBySetting = Boolean(partner && hidePartner && !mine);
   const verdict = verdictFor(ratings, members.map((member) => member.user_id));
   const addedBy = memberName(members, visit.added_by);
+  const hike = parseHikeDetails(visit.hike_details);
+  const hikeFields: { label: string; value: string }[] = [];
+  if (hike?.trail_name) hikeFields.push({ label: "Trail", value: hike.trail_name });
+  if (hike?.difficulty) hikeFields.push({ label: "Difficulty", value: hike.difficulty });
+  if (hike?.distance) hikeFields.push({ label: "Distance", value: hike.distance });
+  if (hike?.elevation) hikeFields.push({ label: "Elevation", value: hike.elevation });
+  if (hike?.duration) hikeFields.push({ label: "Duration", value: hike.duration });
 
   const tagById = new Map(data.tags.map((tag) => [tag.id, tag]));
   const visitTags = data.visitTags
@@ -220,7 +232,7 @@ export function StopDetail({ visitId }: { visitId: string }) {
         <header className="border-b-[1.5px] border-ink pb-7">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="eyebrow">{formatDay(visit.visited_on)}</span>
-            {place?.category ? <span className="chip">{place.category}</span> : null}
+            {place?.category ? <span className="chip">{categoryLabel(place.category)}</span> : null}
           </div>
           <h1 className="mt-3 font-display text-[clamp(2.5rem,8vw,4.1rem)] leading-[0.93] font-medium tracking-[-0.03em]">
             {place?.name ?? "Unknown place"}
@@ -244,33 +256,63 @@ export function StopDetail({ visitId }: { visitId: string }) {
           </div>
         </header>
 
-        <div className="mt-6 flex flex-col gap-3 border-[1.5px] border-ink bg-cream p-5 shadow-card-sm sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-          {verdict === "pending" ? (
-            <>
-              <p className="eyebrow flex items-center gap-2">
-                <RouteIcon className="h-4 w-4 text-stamp" />
-                Verdict pending
-              </p>
-              <p className="text-[15px] leading-snug text-ink-soft sm:text-right">
-                {verdictCopy.pending.line}
-              </p>
-            </>
-          ) : (
-            <>
-              <Stamp verdict={verdict} className="self-start text-[10.5px] sm:self-center" />
-              <p className="font-display text-[1.15rem] leading-snug text-ink italic sm:text-right">
-                {verdictCopy[verdict].line}
-              </p>
-            </>
-          )}
-        </div>
+        {!personal ? (
+          <div className="mt-6 flex flex-col gap-3 border-[1.5px] border-ink bg-cream p-5 shadow-card-sm sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+            {verdict === "pending" ? (
+              <>
+                <p className="eyebrow flex items-center gap-2">
+                  <RouteIcon className="h-4 w-4 text-stamp" />
+                  Verdict pending
+                </p>
+                <p className="text-[15px] leading-snug text-ink-soft sm:text-right">
+                  {verdictCopy.pending.line}
+                </p>
+              </>
+            ) : (
+              <>
+                <Stamp verdict={verdict} className="self-start text-[10.5px] sm:self-center" />
+                <p className="font-display text-[1.15rem] leading-snug text-ink italic sm:text-right">
+                  {verdictCopy[verdict].line}
+                </p>
+              </>
+            )}
+          </div>
+        ) : null}
+
+        {((hike && hikeFields.length > 0) || hike?.summited === false) ? (
+          <section
+            aria-label="Hike details"
+            className="mt-6 border-[1.5px] border-ink bg-paper p-5 shadow-card-sm sm:p-6"
+          >
+            <p className="eyebrow flex items-center gap-2">
+              <RouteIcon className="h-4 w-4 text-stamp" />
+              Hike details
+            </p>
+            <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3">
+              {hikeFields.map((field) => (
+                <div key={field.label} className="min-w-0">
+                  <dt className="font-mono text-[9.5px] tracking-[0.14em] text-ink-soft uppercase">{field.label}</dt>
+                  <dd className="mt-0.5 truncate text-[15px] font-semibold text-ink">{field.value}</dd>
+                </div>
+              ))}
+              {hike?.summited === false ? (
+                <div className="min-w-0">
+                  <dt className="font-mono text-[9.5px] tracking-[0.14em] text-ink-soft uppercase">Summit</dt>
+                  <dd className="mt-0.5 text-[15px] font-semibold text-ink">Turned back before the top</dd>
+                </div>
+              ) : null}
+            </dl>
+          </section>
+        ) : null}
 
         <section className="mt-8" aria-labelledby="tags-heading">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 id="tags-heading" className="eyebrow">
               What it was like
             </h2>
-            <span className="text-[13px] text-ink-soft">Shared tags — add as many as fit.</span>
+            <span className="text-[13px] text-ink-soft">
+              {personal ? "Tags for your stop — add as many as fit." : "Shared tags — add as many as fit."}
+            </span>
           </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -325,7 +367,7 @@ export function StopDetail({ visitId }: { visitId: string }) {
           ) : null}
         </section>
 
-        <div className="mt-8 grid gap-5 md:grid-cols-2 md:items-start">
+        <div className={personal ? "mt-8 max-w-xl" : "mt-8 grid gap-5 md:grid-cols-2 md:items-start"}>
           <section
             aria-labelledby="your-take-heading"
             className="border-[1.5px] border-ink bg-cream p-5 shadow-card sm:p-6"
@@ -349,20 +391,25 @@ export function StopDetail({ visitId }: { visitId: string }) {
                 initial={mine}
                 onSave={handleSaveRating}
                 onCancel={mine ? () => setEditing(false) : undefined}
+                askWouldReturn={!personal}
               />
             ) : mine ? (
               <>
                 <TakeSummary rating={mine} name="You" />
                 <p className="mt-4 text-[13px] text-ink-soft">
-                  Only you can edit this.
-                  {hidePartner && partner && !theirs
-                    ? ` When ${partner.display_name} adds theirs, it appears beside this.`
-                    : ""}
+                  {personal
+                    ? "Only you can see and edit this."
+                    : `Only you can edit this.${
+                        hidePartner && partner && !theirs
+                          ? ` When ${partner.display_name} adds theirs, it appears beside this.`
+                          : ""
+                      }`}
                 </p>
               </>
             ) : null}
           </section>
 
+          {!personal ? (
           <section
             aria-labelledby="their-take-heading"
             className={
@@ -428,11 +475,13 @@ export function StopDetail({ visitId }: { visitId: string }) {
               </>
             )}
           </section>
+          ) : null}
         </div>
 
         <p className="mt-8 border-t border-dashed border-ink/25 pt-4 text-[13px] leading-relaxed text-ink-soft">
-          Stops and tags are shared between the two of you. Ratings, notes and “would you go back” answers belong to
-          whoever wrote them.
+          {personal
+            ? "Stops, tags and your rating stay in your personal space. Nothing here appears in shared spaces."
+            : "Stops and tags are shared between the two of you. Ratings, notes and “would you go back” answers belong to whoever wrote them."}
         </p>
       </article>
     </div>

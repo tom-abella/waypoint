@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useApp } from "@/components/app-context";
 import { LockIcon, PlusIcon } from "@/components/icons";
+import { StatsHeader } from "@/components/stats-header";
 import {
   EmptyState,
   ErrorState,
@@ -13,6 +14,7 @@ import {
 } from "@/components/ui";
 import { useSpaceData } from "@/lib/queries";
 import {
+  categoryLabel,
   formatDay,
   groupVisitsByMonth,
   verdictFor,
@@ -39,9 +41,11 @@ function Take({
     <span className="inline-flex items-center gap-1.5 text-sm whitespace-nowrap">
       <span className="font-semibold">{label}</span>
       <Stars value={rating.rating} size="text-[13px]" />
-      <span className="font-mono text-[10px] tracking-[0.08em] text-ink-soft uppercase">
-        {wouldReturnShort[rating.would_return]}
-      </span>
+      {rating.would_return ? (
+        <span className="font-mono text-[10px] tracking-[0.08em] text-ink-soft uppercase">
+          {wouldReturnShort[rating.would_return]}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -54,6 +58,7 @@ function StopCard({
   userId,
   partner,
   hidePartner,
+  personal,
 }: {
   visit: Visit;
   index: number;
@@ -62,12 +67,13 @@ function StopCard({
   userId: string;
   partner: Member | undefined;
   hidePartner: boolean;
+  personal: boolean;
 }) {
   const place = data.places.find((item) => item.id === visit.place_id);
   const ratings = data.ratings.filter((rating) => rating.visit_id === visit.id);
   const mine = ratings.find((rating) => rating.user_id === userId);
   const theirs = partner ? ratings.find((rating) => rating.user_id === partner.user_id) : undefined;
-  const verdict = verdictFor(ratings, members.map((member) => member.user_id));
+  const verdict = personal ? "pending" : verdictFor(ratings, members.map((member) => member.user_id));
   const tags = tagsForVisit(data, visit.id);
   const hiddenBySetting = Boolean(partner && hidePartner && !mine);
 
@@ -90,10 +96,11 @@ function StopCard({
               {place?.name ?? "Unknown place"}
             </h3>
             <p className="mt-1.5 text-sm leading-snug text-ink-soft">
-              {[place?.category, place?.address].filter(Boolean).join(" · ") || "No address saved"}
+              {[place?.category ? categoryLabel(place.category) : "", place?.address].filter(Boolean).join(" · ") ||
+                "No address saved"}
             </p>
           </div>
-          <Stamp verdict={verdict} className="mt-0.5 hidden sm:inline-flex" />
+          {!personal ? <Stamp verdict={verdict} className="mt-0.5 hidden sm:inline-flex" /> : null}
         </div>
 
         {tags.length > 0 ? (
@@ -108,7 +115,15 @@ function StopCard({
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-dashed border-ink/25 pt-3.5">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-            {!partner ? (
+            {personal ? (
+              mine ? (
+                <Take label="You" rating={mine} />
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-sm text-ink-soft">
+                  <LockIcon className="h-4 w-4" /> Add your take
+                </span>
+              )
+            ) : !partner ? (
               mine ? (
                 <Take label="You" rating={mine} />
               ) : (
@@ -137,16 +152,19 @@ function StopCard({
             Open stop →
           </span>
         </div>
-        <div className="mt-3 sm:hidden">
-          <Stamp verdict={verdict} />
-        </div>
+        {!personal ? (
+          <div className="mt-3 sm:hidden">
+            <Stamp verdict={verdict} />
+          </div>
+        ) : null}
       </article>
     </Link>
   );
 }
 
 export default function LogPage() {
-  const { spaceId, userId, initialMembers } = useApp();
+  const { spaceId, spaceKind, userId, initialMembers } = useApp();
+  const personal = spaceKind === "personal";
   const query = useSpaceData(spaceId);
   const data = query.data;
   const members = data?.members.length ? data.members : initialMembers;
@@ -159,16 +177,24 @@ export default function LogPage() {
   return (
     <div>
       <PageHeader
-        eyebrow={data ? `The log · ${visits.length} ${visits.length === 1 ? "stop" : "stops"}` : "The log"}
+        eyebrow={data ? `${personal ? "My log" : "The log"} · ${visits.length} ${visits.length === 1 ? "stop" : "stops"}` : personal ? "My log" : "The log"}
         title={
-          <>
-            Where we&apos;ve <span className="text-stamp italic">been.</span>
-          </>
+          personal ? (
+            <>
+              Where I&apos;ve <span className="text-stamp italic">been.</span>
+            </>
+          ) : (
+            <>
+              Where we&apos;ve <span className="text-stamp italic">been.</span>
+            </>
+          )
         }
         sub={
-          partner
-            ? `Every stop you and ${partner.display_name} have logged. Tap one for the notes and the verdict.`
-            : "Every stop you've logged so far. Invite your person when you're ready to compare notes."
+          personal
+            ? "Your personal log. Only you can see these stops, and suggestions use only your own ratings."
+            : partner
+              ? `Every stop you and ${partner.display_name} have logged. Tap one for the notes and the verdict.`
+              : "Every stop you've logged so far. Invite your person when you're ready to compare notes."
         }
         action={
           <Link href="/app/log/new" className="btn btn-ink">
@@ -177,6 +203,8 @@ export default function LogPage() {
           </Link>
         }
       />
+
+      <StatsHeader key={spaceId} />
 
       {query.isPending ? <LoadingList label="Opening the log…" /> : null}
 
@@ -194,19 +222,25 @@ export default function LogPage() {
       {data && visits.length === 0 ? (
         <EmptyState
           doodle="route"
-          kicker="A blank page, for now"
-          title="No stops yet. Where did you last have a good afternoon?"
+          kicker={personal ? "A blank page, just for you" : "A blank page, for now"}
+          title={
+            personal
+              ? "No stops yet. Where did you last have a good afternoon?"
+              : "No stops yet. Where did you last have a good afternoon?"
+          }
           body={
-            partner
-              ? "Think of the last place you'd happily go back to. Log it, add your take, and see whether your person agrees."
-              : "Log the last place you'd happily go back to. Once your person joins, they can add their own take."
+            personal
+              ? "Log a place or a hike just for you. Personal stops never show up in shared spaces."
+              : partner
+                ? "Think of the last place you'd happily go back to. Log it, add your take, and see whether your person agrees."
+                : "Log the last place you'd happily go back to. Once your person joins, they can add their own take."
           }
         >
           <Link href="/app/log/new" className="btn btn-ink">
             <PlusIcon className="h-4 w-4" />
-            Log your first stop
+            {personal ? "Log your first stop" : "Log your first stop"}
           </Link>
-          {!partner ? (
+          {!personal && !partner ? (
             <Link href="/app/us" className="btn btn-ghost">
               Invite your person
             </Link>
@@ -238,6 +272,7 @@ export default function LogPage() {
                     userId={userId}
                     partner={partner}
                     hidePartner={hidePartner}
+                    personal={personal}
                   />
                 ))}
               </div>

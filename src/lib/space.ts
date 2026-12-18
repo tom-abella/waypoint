@@ -1,4 +1,13 @@
-import type { Member, Place, PlaceCandidate, SpaceData, Verdict, VisitRating } from "@/lib/types";
+import type {
+  HikeDetails,
+  Member,
+  Place,
+  PlaceCandidate,
+  SpaceData,
+  SpaceKind,
+  Verdict,
+  VisitRating,
+} from "@/lib/types";
 
 // Kept free of React and Supabase imports so it can be unit tested and reused in route handlers.
 
@@ -7,6 +16,7 @@ export function verdictFor(ratings: VisitRating[], memberIds: string[]): Verdict
   const rows = memberIds.map((id) => ratings.find((r) => r.user_id === id));
   if (rows.some((row) => !row)) return "pending";
   const answers = rows.map((row) => row!.would_return);
+  if (answers.some((answer) => answer === null)) return "pending";
   if (answers.every((answer) => answer === "yes")) return "worth";
   if (answers.every((answer) => answer === "no")) return "no";
   return "mixed";
@@ -31,13 +41,13 @@ export const verdictCopy: Record<Verdict, { label: string | null; line: string }
   },
 };
 
-export const wouldReturnLabel: Record<VisitRating["would_return"], string> = {
+export const wouldReturnLabel: Record<NonNullable<VisitRating["would_return"]>, string> = {
   yes: "Yes, I'd go back",
   maybe: "Maybe",
   no: "No",
 };
 
-export const wouldReturnShort: Record<VisitRating["would_return"], string> = {
+export const wouldReturnShort: Record<NonNullable<VisitRating["would_return"]>, string> = {
   yes: "Yes",
   maybe: "Maybe",
   no: "No",
@@ -115,6 +125,64 @@ export function cleanCategory(category: string): string {
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+export const PLACE_CATEGORIES = [
+  { value: "hike", label: "Hike" },
+  { value: "cafe", label: "Cafe" },
+  { value: "restaurant", label: "Restaurant" },
+  { value: "bar", label: "Bar" },
+  { value: "park", label: "Park" },
+  { value: "museum", label: "Museum" },
+  { value: "trip", label: "Trip" },
+  { value: "shop", label: "Shop" },
+  { value: "stay", label: "Stay" },
+  { value: "other", label: "Other" },
+] as const;
+
+export function isHikeCategory(category: string | null | undefined): boolean {
+  return (category ?? "").trim().toLowerCase() === "hike";
+}
+
+export function canonicalCategory(category: string): string {
+  const trimmed = category.trim();
+  if (!trimmed) return "";
+  const lower = trimmed.toLowerCase();
+  const match = PLACE_CATEGORIES.find((item) => item.value === lower || item.label.toLowerCase() === lower);
+  return match ? match.value : trimmed;
+}
+
+export function categoryLabel(category: string): string {
+  const canonical = canonicalCategory(category);
+  const match = PLACE_CATEGORIES.find((item) => item.value === canonical);
+  return match ? match.label : cleanCategory(canonical);
+}
+
+const HIKE_TEXT_KEYS = ["difficulty", "distance", "elevation", "duration", "trail_name"] as const;
+
+/** Drop empty/unknown hike fields before saving or displaying. */
+export function cleanHikeDetails(input: HikeDetails | null | undefined): HikeDetails | null {
+  if (!input) return null;
+  const details: HikeDetails = {};
+  for (const key of HIKE_TEXT_KEYS) {
+    const value = input[key];
+    if (typeof value === "string" && value.trim()) details[key] = value.trim().slice(0, 120);
+  }
+  if (typeof input.summited === "boolean") details.summited = input.summited;
+  return Object.keys(details).length > 0 ? details : null;
+}
+
+/** Safely read the jsonb column into typed hike details. */
+export function parseHikeDetails(value: unknown): HikeDetails | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const details: HikeDetails = {};
+  for (const key of HIKE_TEXT_KEYS) {
+    const item = raw[key];
+    if (typeof item === "string" && item.trim()) details[key] = item.trim();
+  }
+  if (typeof raw.summited === "boolean") details.summited = raw.summited;
+  return Object.keys(details).length > 0 ? details : null;
+}
+
 export type PlaceSeed = {
   place: Place;
   tags: string[];
@@ -123,16 +191,20 @@ export type PlaceSeed = {
 };
 
 /**
- * Seeds are places both people liked: both rated a stop 4+ or both said they'd
- * go back, and it wasn't a "both no". Only two-person spaces can produce seeds.
+ * Seeds are places the person/people liked: rated 4+ or said they'd go back,
+ * and not a "no". Shared spaces need both people and never use hike history.
+ * Personal spaces use only the owner's own ratings.
  * The caller's RLS-scoped ratings are used, so hidden ratings never leak in here.
  */
 export function chooseSeeds(
   data: Pick<SpaceData, "places" | "visits" | "ratings" | "tags" | "visitTags" | "members">,
   limit = 3,
+  kind: SpaceKind = "shared",
 ): PlaceSeed[] {
+  const personal = kind === "personal";
   const memberIds = data.members.map((member) => member.user_id);
-  if (memberIds.length < 2) return [];
+  if (personal ? memberIds.length < 1 : memberIds.length < 2) return [];
+  const ownId = memberIds[0]!;
 
   const tagName = new Map(data.tags.map((tag) => [tag.id, tag.name]));
   const tagsByVisit = new Map<string, string[]>();
@@ -156,13 +228,22 @@ export function chooseSeeds(
   for (const visit of data.visits) {
     const place = placeById.get(visit.place_id);
     if (!place) continue;
+    // Hike history stays out of shared suggestions.
+    if (!personal && isHikeCategory(place.category)) continue;
     const visitRatings = ratingsByVisit.get(visit.id) ?? [];
-    const rows = memberIds.map((id) => visitRatings.find((rating) => rating.user_id === id));
-    if (rows.some((row) => !row)) continue;
-    const bothNo = rows.every((row) => row!.would_return === "no");
-    const bothHigh = rows.every((row) => row!.rating >= 4);
-    const bothYes = rows.every((row) => row!.would_return === "yes");
-    if (bothNo || (!bothHigh && !bothYes)) continue;
+    if (personal) {
+      const mine = visitRatings.find((rating) => rating.user_id === ownId);
+      if (!mine) continue;
+      if (mine.would_return === "no") continue;
+      if (mine.rating < 4 && mine.would_return !== "yes") continue;
+    } else {
+      const rows = memberIds.map((id) => visitRatings.find((rating) => rating.user_id === id));
+      if (rows.some((row) => !row)) continue;
+      const bothNo = rows.every((row) => row!.would_return === "no");
+      const bothHigh = rows.every((row) => row!.rating >= 4);
+      const bothYes = rows.every((row) => row!.would_return === "yes");
+      if (bothNo || (!bothHigh && !bothYes)) continue;
+    }
 
     const existing = candidates.get(place.id) ?? {
       place,
@@ -200,6 +281,7 @@ const GENERIC_CATEGORY = /^(place|establishment|point of interest|yes|no)$/i;
 // can't drive suggestions. Known categories become a clean keyword plus an OSM tag
 // filter; tags are only the fallback when a place has no useful category.
 const CATEGORY_SEARCH: Record<string, SeedSearch> = {
+  hike: { query: "hiking", osmTags: ["route:hiking"] },
   cafe: { query: "cafe", osmTags: ["amenity:cafe"] },
   "coffee shop": { query: "coffee shop", osmTags: ["amenity:cafe"] },
   restaurant: { query: "restaurant", osmTags: ["amenity:restaurant"] },
@@ -236,9 +318,9 @@ export function seedSearch(seed: Pick<PlaceSeed, "place" | "tags">): SeedSearch 
   return tag ? { query: tag } : null;
 }
 
-export function seedReason(seed: Pick<PlaceSeed, "place" | "tags">): string {
+export function seedReason(seed: Pick<PlaceSeed, "place" | "tags">, kind: SpaceKind = "shared"): string {
   const tail = seed.tags.length > 0 ? ` · ${seed.tags.join(", ")}` : "";
-  return `Because you both liked ${seed.place.name}${tail}`;
+  return `${kind === "personal" ? "Because you liked" : "Because you both liked"} ${seed.place.name}${tail}`;
 }
 
 /** Group visits by month label, preserving the order they are given in. */
@@ -265,6 +347,7 @@ export function placeToCandidate(place: Place): PlaceCandidate {
     name: place.name,
     address: place.address,
     category: place.category,
+    countryCode: place.country_code,
     lat: place.lat,
     lng: place.lng,
     mapsUrl: place.google_maps_url,

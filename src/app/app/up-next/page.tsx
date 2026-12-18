@@ -13,7 +13,7 @@ import {
 } from "@/components/ui";
 import { removePlan, setPlanStatus } from "@/lib/mutations";
 import { useInvalidateSpace, useSpaceData } from "@/lib/queries";
-import { errorText, memberName } from "@/lib/space";
+import { categoryLabel, errorText, memberName } from "@/lib/space";
 import type { Member, Plan, Place } from "@/lib/types";
 
 function PlanCard({
@@ -83,7 +83,8 @@ function PlanCard({
             {place?.name ?? "Unknown place"}
           </h3>
           <p className="mt-1.5 text-sm leading-snug text-ink-soft">
-            {[place?.category, place?.address].filter(Boolean).join(" · ") || "No address saved"}
+            {[place?.category ? categoryLabel(place.category) : "", place?.address].filter(Boolean).join(" · ") ||
+              "No address saved"}
           </p>
 
           {plan.note ? (

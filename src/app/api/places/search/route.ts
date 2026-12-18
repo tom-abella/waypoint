@@ -4,6 +4,7 @@ import { requireSpaceMember } from "@/lib/api";
 import { searchPlaces, type NearInput } from "@/lib/osm-places";
 
 type SearchBody = {
+  spaceId?: unknown;
   query?: unknown;
   near?: unknown;
   includeLogged?: unknown;
@@ -45,7 +46,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const context = await requireSpaceMember();
+  const context = await requireSpaceMember(body.spaceId);
   if (!context.ok) return context.response;
 
   // Suggestion searches skip anything already in the log. The log-a-stop flow passes

@@ -30,13 +30,18 @@ const ids = {
   p1: "20000000-0000-0000-0000-000000000001",
   p2: "20000000-0000-0000-0000-000000000002",
   pOther: "20000000-0000-0000-0000-000000000003",
+  pPersonal: "20000000-0000-0000-0000-000000000004",
   v1: "30000000-0000-0000-0000-000000000001",
   v2: "30000000-0000-0000-0000-000000000002",
   vOther: "30000000-0000-0000-0000-000000000003",
+  vPersonal: "30000000-0000-0000-0000-000000000004",
   t1: "40000000-0000-0000-0000-000000000001",
   tOther: "40000000-0000-0000-0000-000000000002",
+  tPersonal: "40000000-0000-0000-0000-000000000003",
   vt1: "50000000-0000-0000-0000-000000000001",
+  vtPersonal: "50000000-0000-0000-0000-000000000002",
   plan1: "60000000-0000-0000-0000-000000000001",
+  planPersonal: "60000000-0000-0000-0000-000000000002",
   invite1: "70000000-0000-0000-0000-000000000001",
 };
 
@@ -143,9 +148,26 @@ for (const [id, user] of Object.entries(users)) {
   );
 }
 
-await client.query("insert into public.spaces (id, name, created_by) values ($1, 'Our log', $2)", [ids.s1, ids.a]);
-await client.query("insert into public.spaces (id, name, created_by) values ($1, 'Cy''s log', $2)", [ids.s2, ids.c]);
-await client.query("insert into public.spaces (id, name, created_by) values ($1, 'Eli''s log', $2)", [ids.s3, ids.e]);
+// The signup trigger must create exactly one personal space and membership per user.
+const personalSpaces = {};
+for (const [id, user] of Object.entries(users)) {
+  const { rows } = await client.query(
+    "select id from public.spaces where created_by = $1 and kind = 'personal'",
+    [id],
+  );
+  assert(rows.length === 1, `Expected one personal space for ${user.email}, found ${rows.length}`);
+  personalSpaces[id] = rows[0].id;
+  const member = await client.query(
+    "select display_name from public.space_members where space_id = $1 and user_id = $2",
+    [rows[0].id, id],
+  );
+  assert(member.rows.length === 1, `Personal membership missing for ${user.email}`);
+  assert(member.rows[0].display_name === user.name, "Personal display name did not come from signup metadata");
+}
+
+await client.query("insert into public.spaces (id, name, kind, created_by) values ($1, 'Our log', 'shared', $2)", [ids.s1, ids.a]);
+await client.query("insert into public.spaces (id, name, kind, created_by) values ($1, 'Cy''s log', 'shared', $2)", [ids.s2, ids.c]);
+await client.query("insert into public.spaces (id, name, kind, created_by) values ($1, 'Eli''s log', 'shared', $2)", [ids.s3, ids.e]);
 
 await client.query(
   `insert into public.space_members (space_id, user_id, display_name) values
@@ -205,6 +227,36 @@ await client.query(
   [ids.invite1, ids.s1, ids.a],
 );
 
+// Ada's personal space has real rows so the isolation tests can prove nothing leaks.
+await client.query(
+  `insert into public.places (id, space_id, google_place_id, name, address, category, country_code, lat, lng, created_by)
+   values ($1, $2, 'osm:n/secret-a', 'Secret Trail', 'Private ridge', 'hike', 'PH', 15.3, 120, $3)`,
+  [ids.pPersonal, personalSpaces[ids.a], ids.a],
+);
+await client.query(
+  `insert into public.visits (id, space_id, place_id, visited_on, added_by, hike_details)
+   values ($1, $2, $3, '2026-11-12', $4, '{"difficulty":"hard","trail_name":"Ridge","summited":true}'::jsonb)`,
+  [ids.vPersonal, personalSpaces[ids.a], ids.pPersonal, ids.a],
+);
+await client.query("insert into public.tags (id, space_id, name, created_by) values ($1, $2, 'secret', $3)", [
+  ids.tPersonal,
+  personalSpaces[ids.a],
+  ids.a,
+]);
+await client.query("insert into public.visit_tags (visit_id, tag_id, space_id) values ($1, $2, $3)", [
+  ids.vPersonal,
+  ids.tPersonal,
+  personalSpaces[ids.a],
+]);
+await client.query(
+  "insert into public.visit_ratings (visit_id, user_id, space_id, rating, note, would_return) values ($1, $2, $3, 5, 'Mine only.', null)",
+  [ids.vPersonal, ids.a, personalSpaces[ids.a]],
+);
+await client.query(
+  "insert into public.plans (id, space_id, place_id, status, note, created_by) values ($1, $2, $3, 'idea', 'Solo idea', $4)",
+  [ids.planPersonal, personalSpaces[ids.a], ids.pPersonal, ids.a],
+);
+
 console.log("\nNon-member and anonymous access");
 
 await runTest("every public table has RLS enabled and anon has no table privileges", async () => {
@@ -239,8 +291,10 @@ await runTest("anon cannot read any table directly or through RPCs", async () =>
       await expectError(`select * from public.${table} limit 1`, [], /42501|permission denied/);
     }
     await expectError("select public.create_space('x', 'y')", [], /42501|permission denied/);
-    await expectError("select public.create_space_invite()", [], /42501|permission denied/);
+    await expectError("select public.create_space_invite($1)", [personalSpaces[ids.a]], /42501|permission denied/);
     await expectError("select public.redeem_space_invite('abcdefghijklmnopqrst')", [], /42501|permission denied/);
+    await expectError("select public.my_stats(false)", [], /42501|permission denied/);
+    await expectError("select * from public.space_stats limit 1", [], /42501|permission denied/);
     await expectError("select private.is_space_member($1)", [ids.s1], /42501|permission denied/);
   });
 });
@@ -258,6 +312,107 @@ await runTest("a non-member reads zero rows from every table of someone else's s
     assert((await count("select count(*) from public.plans where space_id = $1", [ids.s1])) === 0, "plans leaked");
     // Sanity check: they still see their own space.
     assert((await count("select count(*) from public.spaces where id = $1", [ids.s2])) === 1, "own space hidden");
+  });
+});
+
+await runTest("a non-member reads zero rows from every table in someone else's personal space", async () => {
+  const personalSpace = personalSpaces[ids.a];
+  await asUser(ids.b, async () => {
+    assert((await count("select count(*) from public.spaces where id = $1", [personalSpace])) === 0, "personal space leaked");
+    assert((await count("select count(*) from public.space_members where space_id = $1", [personalSpace])) === 0, "personal member leaked");
+    assert((await count("select count(*) from public.space_invites where space_id = $1", [personalSpace])) === 0, "personal invite leaked");
+    assert((await count("select count(*) from public.places where space_id = $1", [personalSpace])) === 0, "personal place leaked");
+    assert((await count("select count(*) from public.visits where space_id = $1", [personalSpace])) === 0, "personal visit leaked");
+    assert((await count("select count(*) from public.tags where space_id = $1", [personalSpace])) === 0, "personal tag leaked");
+    assert((await count("select count(*) from public.visit_tags where space_id = $1", [personalSpace])) === 0, "personal visit tag leaked");
+    assert((await count("select count(*) from public.visit_ratings where space_id = $1", [personalSpace])) === 0, "personal rating leaked");
+    assert((await count("select count(*) from public.plans where space_id = $1", [personalSpace])) === 0, "personal plan leaked");
+    assert((await count("select count(*) from public.space_stats where space_id = $1", [personalSpace])) === 0, "personal stats leaked");
+    const { rows } = await client.query("select public.my_stats(false) as stats, public.my_stats(true) as all_stats");
+    assert(rows[0].stats.countries === 0 && rows[0].stats.hikes === 0 && rows[0].stats.mountains === 0, "personal trip leaked into my_stats(false)");
+    assert(rows[0].all_stats.countries === 0 && rows[0].all_stats.hikes === 0 && rows[0].all_stats.mountains === 0, "personal trip leaked into my_stats(true)");
+  });
+});
+
+await runTest("a non-member cannot insert into someone else's personal space", async () => {
+  const personalSpace = personalSpaces[ids.a];
+  await asUser(ids.b, async () => {
+    const denied = /42501|row-level security|permission denied/;
+    await expectError(
+      "insert into public.places (space_id, google_place_id, name) values ($1, 'g-personal-sneak', 'Sneak')",
+      [personalSpace],
+      denied,
+    );
+    await expectError(
+      "insert into public.visits (space_id, place_id) values ($1, $2)",
+      [personalSpace, ids.pPersonal],
+      denied,
+    );
+    await expectError("insert into public.tags (space_id, name) values ($1, 'sneak')", [personalSpace], denied);
+    await expectError(
+      "insert into public.visit_ratings (visit_id, space_id, rating) values ($1, $2, 5)",
+      [ids.vPersonal, personalSpace],
+      denied,
+    );
+    await expectError("insert into public.plans (space_id, place_id) values ($1, $2)", [personalSpace, ids.pPersonal], denied);
+    await expectError(
+      "insert into public.space_invites (space_id, code) values ($1, 'sneakpersonalinvite1')",
+      [personalSpace],
+      denied,
+    );
+    await expectError(
+      "insert into public.space_members (space_id, user_id, display_name) values ($1, $2, 'Bo')",
+      [personalSpace, ids.b],
+      denied,
+    );
+  });
+});
+
+await runTest("personal spaces enforce one member, no invites, and one personal space per user", async () => {
+  const personalSpace = personalSpaces[ids.a];
+  await expectError(
+    "insert into public.space_members (space_id, user_id, display_name) values ($1, $2, 'Bo')",
+    [personalSpace, ids.b],
+    /owner only|one member/,
+  );
+  await expectError(
+    "insert into public.space_invites (space_id, code) values ($1, 'personalinvitecode12')",
+    [personalSpace],
+    /cannot be shared/,
+  );
+  await expectError(
+    "insert into public.spaces (name, kind, created_by) values ('Me again', 'personal', $1)",
+    [ids.a],
+    /23505|duplicate key/,
+  );
+  await asUser(ids.a, async () => {
+    await expectError("select public.create_space_invite($1)", [personalSpace], /shared/);
+    assert((await count("select count(*) from public.space_stats where space_id = $1", [personalSpace])) === 1, "own stats hidden");
+    const { rows } = await client.query("select * from public.space_stats where space_id = $1", [personalSpace]);
+    const row = rows[0];
+    assert(row.stops === 1 && row.places === 1 && row.countries === 1 && row.up_next === 1, "personal space stats wrong");
+    assert(row.worth_returning === 0, "personal space should not have shared worth-returning count");
+    const mine = await client.query("select public.my_stats(false) as stats, public.my_stats(true) as all_stats");
+    assert(mine.rows[0].stats.countries === 1 && mine.rows[0].stats.mountains === 1 && mine.rows[0].stats.hikes === 1, "my_stats personal counts wrong");
+    assert(mine.rows[0].all_stats.hikes === 1, "my_stats(false/true) should not double count");
+  });
+  await asUser(ids.g, async () => {
+    await expectError("select public.create_space_invite($1)", [personalSpace], /need to be in that space/);
+  });
+});
+
+await runTest("shared stats count only that space and still require would_return", async () => {
+  await asUser(ids.b, async () => {
+    const { rows } = await client.query("select * from public.space_stats where space_id = $1", [ids.s1]);
+    assert(rows.length === 1, "shared stats missing for member");
+    const row = rows[0];
+    assert(row.stops === 2 && row.places === 2 && row.countries === 0 && row.up_next === 1, "shared space stats wrong");
+    assert(row.worth_returning === 0, "hidden partner rating should not count yet");
+    await expectError(
+      "insert into public.visit_ratings (visit_id, space_id, rating, would_return) values ($1, $2, 5, null)",
+      [ids.v1, ids.s1],
+      /go back/,
+    );
   });
 });
 
@@ -292,6 +447,7 @@ await runTest("a non-member cannot update or delete someone else's rows", async 
       ["update public.visits set visited_on = '2020-01-01' where space_id = $1", [ids.s1]],
       ["update public.visit_ratings set rating = 1 where space_id = $1", [ids.s1]],
       ["update public.plans set status = 'done' where space_id = $1", [ids.s1]],
+      ["update public.places set category = 'Sneak' where space_id = $1", [ids.s1]],
       ["delete from public.places where space_id = $1", [ids.s1]],
       ["delete from public.visits where space_id = $1", [ids.s1]],
       ["delete from public.tags where space_id = $1", [ids.s1]],
@@ -312,9 +468,10 @@ await runTest("a non-member cannot update or delete someone else's rows", async 
   assert(rows[0].name === "Our log", "space name changed");
 });
 
-await runTest("a signed-in user with no space cannot mint invites", async () => {
+await runTest("minting invites is limited to shared spaces I belong to", async () => {
   await asUser(ids.g, async () => {
-    await expectError("select public.create_space_invite()", [], /need a space/);
+    await expectError("select public.create_space_invite($1)", [personalSpaces[ids.g]], /shared/);
+    await expectError("select public.create_space_invite($1)", [ids.s1], /need to be in that space/);
   });
 });
 
@@ -473,6 +630,8 @@ await runTest("members can fix a visit date or a plan note, but cannot rewrite o
   await asUser(ids.b, async () => {
     const updated = await client.query("update public.visits set visited_on = '2026-11-03' where id = $1", [ids.v1]);
     assert(updated.rowCount === 1, "shared visit date could not be updated");
+    const recategorised = await client.query("update public.places set category = 'hike' where id = $1", [ids.p2]);
+    assert(recategorised.rowCount === 1, "member could not update a place's category");
     await expectError("update public.visits set added_by = $1 where id = $2", [ids.b, ids.v1], /42501|permission denied/);
     await expectError("update public.visits set place_id = $1 where id = $2", [ids.p2, ids.v1], /42501|permission denied/);
 
@@ -517,15 +676,15 @@ console.log("\nSpaces and invites");
 
 await runTest("only a member can create an invite, and only when the space has room", async () => {
   await asUser(ids.a, async () => {
-    await expectError("select public.create_space_invite()", [], /already has two people/);
+    await expectError("select public.create_space_invite($1)", [ids.s1], /already has two people/);
     await expectError("insert into public.space_invites (space_id, code) values ($1, 'directinsertdirectin')", [ids.s1], /42501|permission denied/);
   });
   let code;
   await asUser(ids.e, async () => {
-    const result = await client.query("select public.create_space_invite() as code");
+    const result = await client.query("select public.create_space_invite($1) as code", [ids.s3]);
     code = result.rows[0].code;
     assert(/^[a-z0-9]{20}$/.test(code), `unexpected invite code: ${code}`);
-    const again = await client.query("select public.create_space_invite() as code");
+    const again = await client.query("select public.create_space_invite($1) as code", [ids.s3]);
     assert(again.rows[0].code === code, "active invite should be reused");
   });
   for (const outsider of [ids.c, ids.d, ids.f]) {
@@ -543,7 +702,7 @@ await runTest("only a member can create an invite, and only when the space has r
     assert((await count("select count(*) from public.space_members where space_id = $1", [ids.s3])) === 2, "membership not visible");
   });
   await asUser(ids.d, async () => {
-    await expectError("select public.create_space_invite()", [], /already has two people/);
+    await expectError("select public.create_space_invite($1)", [ids.s3], /already has two people/);
   });
   await asUser(ids.f, async () => {
     await expectError("select public.redeem_space_invite($1)", [code], /invalid or has expired/);
@@ -562,17 +721,22 @@ await runTest("expired and unknown invite codes do not work", async () => {
   });
 });
 
-await runTest("create_space makes one space for its creator, and no one else can see it", async () => {
+await runTest("create_space makes shared spaces for its creator, and no one else can see them", async () => {
   let newSpaceId;
   await asUser(ids.g, async () => {
     const result = await client.query("select public.create_space('  Gia''s list  ', '  Gia  ') as id");
     newSpaceId = result.rows[0].id;
-    const { rows } = await client.query("select name from public.spaces where id = $1", [newSpaceId]);
+    const { rows } = await client.query("select name, kind from public.spaces where id = $1", [newSpaceId]);
     assert(rows[0].name === "Gia's list", "space name was not trimmed");
+    assert(rows[0].kind === "shared", "create_space should create a shared space");
     const member = await client.query("select display_name, hide_partner_until_rated from public.space_members where space_id = $1 and user_id = $2", [newSpaceId, ids.g]);
     assert(member.rows[0].display_name === "Gia", "display name was not trimmed");
     assert(member.rows[0].hide_partner_until_rated === true, "hide setting should default to true");
-    await expectError("select public.create_space('Second', 'Gia')", [], /already in a space/);
+    assert((await count("select count(*) from public.space_members where user_id = $1", [ids.g])) === 2, "should keep personal space plus the shared space");
+    const second = await client.query("select public.create_space('Second list', 'Gia') as id");
+    assert(second.rows[0].id !== newSpaceId, "more than one shared space should be allowed");
+    assert((await count("select count(*) from public.space_members where user_id = $1", [ids.g])) === 3, "should allow multiple shared spaces plus personal");
+    assert((await count("select count(*) from public.spaces where created_by = $1 and kind = 'personal'", [ids.g])) === 1, "should still have one personal space");
     await expectError("insert into public.spaces (name) values ('Direct')", [], /42501|permission denied/);
     await expectError("insert into public.space_members (space_id, user_id, display_name) values ($1, $2, 'Gia')", [newSpaceId, ids.a], /42501|permission denied/);
   });

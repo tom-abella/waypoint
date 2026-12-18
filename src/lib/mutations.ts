@@ -1,6 +1,14 @@
 import { createClient } from "@/lib/supabase/client";
-import { isValidVisitDate, normalizeTag } from "@/lib/space";
-import type { PlaceCandidate, Place, Plan, PlanStatus, VisitRating, WouldReturn } from "@/lib/types";
+import { cleanHikeDetails, isValidVisitDate, normalizeTag } from "@/lib/space";
+import type {
+  HikeDetails,
+  PlaceCandidate,
+  Place,
+  Plan,
+  PlanStatus,
+  VisitRating,
+  WouldReturn,
+} from "@/lib/types";
 
 // Browser-side mutations. Every one of these still goes through RLS; the rules
 // about who can read or edit what live in Postgres, not here.
@@ -23,8 +31,29 @@ export async function ensurePlace(spaceId: string, candidate: PlaceCandidate): P
   };
 
   const existing = await findExisting();
-  if (existing) return existing;
+  const nextCategory = candidate.category.trim();
+  const nextCountryCode = candidate.countryCode?.trim().toUpperCase() || null;
+  if (nextCountryCode && !/^[A-Z]{2}$/.test(nextCountryCode)) raise("Pick a valid country for that place.");
+  if (existing) {
+    const categoryChanged = Boolean(nextCategory) && nextCategory !== existing.category;
+    const countryChanged = Boolean(nextCountryCode) && nextCountryCode !== existing.country_code;
+    if (categoryChanged || countryChanged) {
+      const { data: updated } = await supabase
+        .from("places")
+        .update({
+          category: nextCategory || existing.category,
+          country_code: nextCountryCode ?? existing.country_code,
+        })
+        .eq("id", existing.id)
+        .eq("space_id", spaceId)
+        .select("*")
+        .single();
+      if (updated) return updated;
+    }
+    return existing;
+  }
 
+  const countryCode = nextCountryCode;
   const { data, error } = await supabase
     .from("places")
     .insert({
@@ -34,6 +63,7 @@ export async function ensurePlace(spaceId: string, candidate: PlaceCandidate): P
       name: candidate.name.trim().slice(0, 200),
       address: candidate.address.trim(),
       category: candidate.category.trim(),
+      country_code: countryCode,
       lat: candidate.lat,
       lng: candidate.lng,
       google_maps_url: candidate.mapsUrl,
@@ -56,13 +86,20 @@ export async function logVisit(input: {
   spaceId: string;
   candidate: PlaceCandidate;
   visitedOn: string;
+  hikeDetails?: HikeDetails | null;
 }): Promise<string> {
   if (!isValidVisitDate(input.visitedOn)) raise("Pick a valid date that isn't in the future.");
   const place = await ensurePlace(input.spaceId, input.candidate);
   const supabase = createClient();
+  const hikeDetails = cleanHikeDetails(input.hikeDetails);
   const { data, error } = await supabase
     .from("visits")
-    .insert({ space_id: input.spaceId, place_id: place.id, visited_on: input.visitedOn })
+    .insert({
+      space_id: input.spaceId,
+      place_id: place.id,
+      visited_on: input.visitedOn,
+      hike_details: hikeDetails ?? null,
+    })
     .select("id")
     .single();
   if (error || !data) raise("Couldn't add that stop. Check your connection and try again.");
@@ -75,10 +112,11 @@ export async function saveRating(input: {
   userId: string;
   rating: number;
   note: string;
-  wouldReturn: WouldReturn;
+  wouldReturn: WouldReturn | null;
 }): Promise<VisitRating> {
   if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5) raise("Pick a rating from 1 to 5.");
   const note = input.note.trim().slice(0, 1000) || null;
+  const wouldReturn = input.wouldReturn;
   const supabase = createClient();
 
   const { data: existing, error: findError } = await supabase
@@ -92,7 +130,7 @@ export async function saveRating(input: {
   if (existing) {
     const { data, error } = await supabase
       .from("visit_ratings")
-      .update({ rating: input.rating, note, would_return: input.wouldReturn })
+      .update({ rating: input.rating, note, would_return: wouldReturn })
       .eq("visit_id", input.visitId)
       .eq("user_id", input.userId)
       .select("*")
@@ -108,7 +146,7 @@ export async function saveRating(input: {
       space_id: input.spaceId,
       rating: input.rating,
       note,
-      would_return: input.wouldReturn,
+      would_return: wouldReturn,
     })
     .select("*")
     .single();
@@ -247,9 +285,9 @@ export async function updateDisplayName(spaceId: string, userId: string, display
   if (error || !data) raise("Couldn't save your name. Try again.");
 }
 
-export async function createInvite(): Promise<string> {
+export async function createInvite(spaceId: string): Promise<string> {
   const supabase = createClient();
-  const { data, error } = await supabase.rpc("create_space_invite");
+  const { data, error } = await supabase.rpc("create_space_invite", { p_space_id: spaceId });
   if (error || !data) raise(error?.message || "Couldn't make an invite link. Try again.");
   return data!;
 }

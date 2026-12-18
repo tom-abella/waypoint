@@ -54,6 +54,11 @@ function addressFor(props: Record<string, unknown>): string {
   return parts.join(", ").slice(0, 300);
 }
 
+function countryCodeFor(props: Record<string, unknown>): string | null {
+  const code = text(props.countrycode).toUpperCase();
+  return /^[A-Z]{2}$/.test(code) ? code : null;
+}
+
 function sourceIdFor(osmType: string, osmId: string, lat: number, lng: number): string {
   if (osmType && osmId) return `osm:${osmType.toLowerCase()}/${osmId}`;
   return `osm:${lat.toFixed(5)},${lng.toFixed(5)}`;
@@ -103,6 +108,7 @@ function toCandidate(feature: PhotonFeature): PlaceCandidate | null {
     name: name.slice(0, 200),
     address: addressFor(props),
     category: categoryFor(text(props.osm_key), text(props.osm_value)),
+    countryCode: countryCodeFor(props),
     lat,
     lng,
     mapsUrl: `https://www.openstreetmap.org/?mlat=${lat.toFixed(5)}&mlon=${lng.toFixed(5)}#map=17/${lat.toFixed(5)}/${lng.toFixed(5)}`,

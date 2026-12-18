@@ -7,14 +7,14 @@ export type Database = {
           Tables: {
             "places": {
                   Row: {
-                    "address": string,"category": string,"created_at": string,"created_by": string | null,"google_maps_url": string | null,"google_place_id": string,"id": string,"lat": number | null,"lng": number | null,"name": string,"space_id": string
+                    "address": string,"category": string,"country_code": string | null,"created_at": string,"created_by": string | null,"google_maps_url": string | null,"google_place_id": string,"id": string,"lat": number | null,"lng": number | null,"name": string,"space_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "address"?: string,"category"?: string,"created_at"?: string,"created_by"?: string | null,"google_maps_url"?: string | null,"google_place_id": string,"id"?: string,"lat"?: number | null,"lng"?: number | null,"name": string,"space_id": string
+                    "address"?: string,"category"?: string,"country_code"?: string | null,"created_at"?: string,"created_by"?: string | null,"google_maps_url"?: string | null,"google_place_id": string,"id"?: string,"lat"?: number | null,"lng"?: number | null,"name": string,"space_id": string
                   }
                   Update: {
-                    "address"?: string,"category"?: string,"created_at"?: string,"created_by"?: string | null,"google_maps_url"?: string | null,"google_place_id"?: string,"id"?: string,"lat"?: number | null,"lng"?: number | null,"name"?: string,"space_id"?: string
+                    "address"?: string,"category"?: string,"country_code"?: string | null,"created_at"?: string,"created_by"?: string | null,"google_maps_url"?: string | null,"google_place_id"?: string,"id"?: string,"lat"?: number | null,"lng"?: number | null,"name"?: string,"space_id"?: string
                   }
                   Relationships: [
                     {
@@ -93,14 +93,14 @@ isOneToOne: false
                   ]
                 },"spaces": {
                   Row: {
-                    "created_at": string,"created_by": string | null,"id": string,"name": string
+                    "created_at": string,"created_by": string | null,"id": string,"kind": Database["public"]['Enums']["space_kind"],"name": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"created_by"?: string | null,"id"?: string,"name": string
+                    "created_at"?: string,"created_by"?: string | null,"id"?: string,"kind"?: Database["public"]['Enums']["space_kind"],"name": string
                   }
                   Update: {
-                    "created_at"?: string,"created_by"?: string | null,"id"?: string,"name"?: string
+                    "created_at"?: string,"created_by"?: string | null,"id"?: string,"kind"?: Database["public"]['Enums']["space_kind"],"name"?: string
                   }
                   Relationships: [
                     
@@ -127,14 +127,14 @@ isOneToOne: false
                   ]
                 },"visit_ratings": {
                   Row: {
-                    "created_at": string,"note": string | null,"rating": number,"space_id": string,"updated_at": string,"user_id": string,"visit_id": string,"would_return": Database["public"]['Enums']["would_return"]
+                    "created_at": string,"note": string | null,"rating": number,"space_id": string,"updated_at": string,"user_id": string,"visit_id": string,"would_return": Database["public"]['Enums']["would_return"] | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"note"?: string | null,"rating": number,"space_id": string,"updated_at"?: string,"user_id"?: string,"visit_id": string,"would_return": Database["public"]['Enums']["would_return"]
+                    "created_at"?: string,"note"?: string | null,"rating": number,"space_id": string,"updated_at"?: string,"user_id"?: string,"visit_id": string,"would_return"?: Database["public"]['Enums']["would_return"] | null
                   }
                   Update: {
-                    "created_at"?: string,"note"?: string | null,"rating"?: number,"space_id"?: string,"updated_at"?: string,"user_id"?: string,"visit_id"?: string,"would_return"?: Database["public"]['Enums']["would_return"]
+                    "created_at"?: string,"note"?: string | null,"rating"?: number,"space_id"?: string,"updated_at"?: string,"user_id"?: string,"visit_id"?: string,"would_return"?: Database["public"]['Enums']["would_return"] | null
                   }
                   Relationships: [
                     {
@@ -185,14 +185,14 @@ isOneToOne: false
                   ]
                 },"visits": {
                   Row: {
-                    "added_by": string | null,"created_at": string,"id": string,"place_id": string,"space_id": string,"visited_on": string
+                    "added_by": string | null,"created_at": string,"hike_details": Json | null,"id": string,"place_id": string,"space_id": string,"visited_on": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "added_by"?: string | null,"created_at"?: string,"id"?: string,"place_id": string,"space_id": string,"visited_on"?: string
+                    "added_by"?: string | null,"created_at"?: string,"hike_details"?: Json | null,"id"?: string,"place_id": string,"space_id": string,"visited_on"?: string
                   }
                   Update: {
-                    "added_by"?: string | null,"created_at"?: string,"id"?: string,"place_id"?: string,"space_id"?: string,"visited_on"?: string
+                    "added_by"?: string | null,"created_at"?: string,"hike_details"?: Json | null,"id"?: string,"place_id"?: string,"space_id"?: string,"visited_on"?: string
                   }
                   Relationships: [
                     {
@@ -212,21 +212,29 @@ isOneToOne: false
                 }
           }
           Views: {
-            [_ in never]: never
+            "space_stats": {
+              Row: {
+                "countries": number,"kind": Database["public"]['Enums']["space_kind"],"places": number,"space_id": string,"stops": number,"up_next": number,"worth_returning": number
+              }
+              Relationships: []
+            }
           }
           Functions: {
             "create_space":
 { Args: { "p_display_name": string,"p_name": string }; Returns: string
                            },
 "create_space_invite":
-{ Args: Record<PropertyKey, never>; Returns: string
+{ Args: { "p_space_id": string }; Returns: string
+                           },
+"my_stats":
+{ Args: { "p_include_shared"?: boolean }; Returns: Json
                            },
 "redeem_space_invite":
 { Args: { "p_code": string }; Returns: string
                            }
           }
           Enums: {
-            "plan_status": "idea"|"planned"|"done","would_return": "yes"|"maybe"|"no"
+            "plan_status": "idea"|"planned"|"done","space_kind": "personal"|"shared","would_return": "yes"|"maybe"|"no"
           }
           CompositeTypes: {
             [_ in never]: never
@@ -342,7 +350,7 @@ export type CompositeTypes<
 export const Constants = {
   "public": {
           Enums: {
-            "plan_status": ["idea", "planned", "done"],"would_return": ["yes", "maybe", "no"]
+            "plan_status": ["idea", "planned", "done"],"space_kind": ["personal", "shared"],"would_return": ["yes", "maybe", "no"]
           }
         }
 } as const

@@ -4,11 +4,18 @@ import { searchPlaces } from "@/lib/osm-places";
 import { chooseSeeds, seedReason, seedSearch } from "@/lib/space";
 import type { Suggestion } from "@/lib/types";
 
-export async function POST() {
-  const context = await requireSpaceMember();
+export async function POST(request: Request) {
+  let body: { spaceId?: unknown };
+  try {
+    body = (await request.json()) as { spaceId?: unknown };
+  } catch {
+    return NextResponse.json({ error: "That request came through garbled." }, { status: 400 });
+  }
+
+  const context = await requireSpaceMember(body.spaceId);
   if (!context.ok) return context.response;
 
-  const { supabase, spaceId } = context;
+  const { supabase, spaceId, spaceKind } = context;
   const [placesResult, visitsResult, ratingsResult, tagsResult, visitTagsResult, membersResult] = await Promise.all([
     supabase.from("places").select("*").eq("space_id", spaceId),
     supabase.from("visits").select("*").eq("space_id", spaceId),
@@ -37,6 +44,7 @@ export async function POST() {
       members: membersResult.data ?? [],
     },
     3,
+    spaceKind,
   );
 
   if (seeds.length === 0) {
@@ -57,7 +65,7 @@ export async function POST() {
       });
       return results.map((place) => ({
         ...place,
-        reason: seedReason(seed),
+        reason: seedReason(seed, spaceKind),
         seedName: seed.place.name,
       }));
     }),

@@ -6,6 +6,7 @@ import { useState, type FormEvent } from "react";
 import { useApp } from "@/components/app-context";
 import { BookmarkIcon, PinIcon } from "@/components/icons";
 import { KeywordSearch } from "@/components/keyword-search";
+import { PinDrop } from "@/components/pin-drop";
 import {
   BackLink,
   EmptyState,
@@ -17,23 +18,32 @@ import {
 } from "@/components/ui";
 import { postJson } from "@/lib/client-api";
 import { addPlan } from "@/lib/mutations";
-import { useInvalidateSpace } from "@/lib/queries";
+import { useInvalidateSpace, useSpaceData } from "@/lib/queries";
 import { errorText } from "@/lib/space";
-import type { PlaceCandidate } from "@/lib/types";
+import type { LatLng, PlaceCandidate } from "@/lib/types";
 
 export function UpNextNew() {
-  const { spaceId } = useApp();
+  const { spaceId, spaceKind, spaceName } = useApp();
   const router = useRouter();
   const invalidate = useInvalidateSpace(spaceId);
+  const query = useSpaceData(spaceId);
   const [picked, setPicked] = useState<PlaceCandidate | null>(null);
   const [note, setNote] = useState("");
+  const [pinning, setPinning] = useState(false);
 
   const search = useMutation({
     mutationFn: (keyword: string) =>
-      postJson<{ results: PlaceCandidate[] }>("/api/places/search", { query: keyword, includeLogged: false }).then(
-        (payload) => payload.results,
-      ),
+      postJson<{ results: PlaceCandidate[] }>("/api/places/search", {
+        spaceId,
+        query: keyword,
+        includeLogged: false,
+      }).then((payload) => payload.results),
   });
+
+  const pinCenter: LatLng | null = (() => {
+    const mapped = (query.data?.places ?? []).find((place) => place.lat !== null && place.lng !== null);
+    return mapped && mapped.lat !== null && mapped.lng !== null ? { lat: mapped.lat, lng: mapped.lng } : null;
+  })();
 
   const save = useMutation({
     mutationFn: (input: { candidate: PlaceCandidate; note: string }) =>
@@ -47,12 +57,14 @@ export function UpNextNew() {
   function choose(place: PlaceCandidate) {
     setPicked(place);
     setNote("");
+    setPinning(false);
     save.reset();
   }
 
   function clearSelection() {
     setPicked(null);
     setNote("");
+    setPinning(false);
     search.reset();
     save.reset();
   }
@@ -69,13 +81,13 @@ export function UpNextNew() {
 
       <div className="mt-4">
         <PageHeader
-          eyebrow="New idea"
+          eyebrow={`New idea · ${spaceKind === "personal" ? "Me" : spaceName || "Us"}`}
           title={
             <>
               Add to <span className="text-stamp italic">Up next.</span>
             </>
           }
-          sub="Somewhere you've heard good things about but haven't tried. Places already in your log stay out of the results."
+          sub={`Somewhere you've heard good things about but haven't tried, saved in ${spaceKind === "personal" ? "your personal space" : `the shared space “${spaceName}”`}. Places already in this space stay out of the results.`}
         />
       </div>
 
@@ -84,74 +96,97 @@ export function UpNextNew() {
           <h2 id="find-somewhere-heading" className="font-display text-[1.6rem] leading-none font-medium">
             Somewhere new
           </h2>
-          <div className="mt-4">
-            <KeywordSearch
-              placeholder="e.g. a bakery someone mentioned, or ramen near the station"
-              pending={search.isPending}
-              onSearch={(keyword) => search.mutate(keyword)}
-              buttonLabel="Find it"
-            />
-          </div>
-
-          <div className="mt-5">
-            {search.isPending ? <LoadingList label="Looking that up…" count={2} /> : null}
-
-            {search.isError ? (
-              <ErrorState
-                title="That search didn't go through."
-                message={errorText(search.error, "Check your connection and try again.")}
-                action={
-                  <button
-                    type="button"
-                    className="btn btn-paper btn-sm"
-                    onClick={() => search.variables && search.mutate(search.variables)}
-                  >
-                    Try again
-                  </button>
-                }
+          {pinning ? (
+            <div className="mt-4">
+              <PinDrop
+                initialCenter={pinCenter}
+                onConfirm={(place) => choose(place)}
+                onCancel={() => setPinning(false)}
               />
-            ) : null}
-
-            {search.isSuccess && search.data.length === 0 ? (
-              <EmptyState
-                doodle="bookmark"
-                title="Nothing new around that search."
-                body="Either OpenStreetMap came up empty or everywhere it found is already in your log. Try a broader word or a different neighbourhood."
-              />
-            ) : null}
-
-            {search.isSuccess && search.data.length > 0 ? (
-              <ul className="space-y-3" aria-label="Search results">
-                {search.data.map((place) => (
-                  <li key={place.sourceId}>
-                    <button
-                      type="button"
-                      onClick={() => choose(place)}
-                      className="group flex w-full cursor-pointer items-center justify-between gap-4 border-[1.5px] border-ink bg-cream p-4 text-left shadow-card-sm transition-[transform,box-shadow,background-color] duration-150 hover:-translate-x-0.5 hover:-translate-y-0.5 hover:bg-[#fffdf8] hover:shadow-card"
-                    >
-                      <span className="min-w-0">
-                        <span className="block font-display text-[1.35rem] leading-tight font-medium">{place.name}</span>
-                        <span className="mt-1 block text-sm leading-snug text-ink-soft">
-                          {[place.category, place.address].filter(Boolean).join(" · ") || "No address listed"}
-                        </span>
-                      </span>
-                      <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] font-medium tracking-[0.14em] text-ink uppercase">
-                        Pick
-                        <PinIcon className="h-4 w-4 text-stamp" />
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-
-            {search.isIdle ? (
-              <div className="dotted-panel px-5 py-6 text-[15px] leading-relaxed text-ink-soft">
-                Nothing saved yet. Search OpenStreetMap above, pick the right one, and jot down why it caught your eye.
+            </div>
+          ) : (
+            <>
+              <div className="mt-4">
+                <KeywordSearch
+                  placeholder="e.g. a bakery someone mentioned, or ramen near the station"
+                  pending={search.isPending}
+                  onSearch={(keyword) => search.mutate(keyword)}
+                  buttonLabel="Find it"
+                />
               </div>
-            ) : null}
-          </div>
-          <OsmCredit className="mt-4" />
+
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <button type="button" className="btn btn-paper btn-sm" onClick={() => setPinning(true)}>
+                  <PinIcon className="h-4 w-4" />
+                  Can&apos;t find it? Drop a pin
+                </button>
+                <span className="text-[13px] leading-snug text-ink-soft">
+                  Good for trails, mountains and small spots OpenStreetMap misses.
+                </span>
+              </div>
+
+              <div className="mt-5">
+                {search.isPending ? <LoadingList label="Looking that up…" count={2} /> : null}
+
+                {search.isError ? (
+                  <ErrorState
+                    title="That search didn't go through."
+                    message={errorText(search.error, "Check your connection and try again.")}
+                    action={
+                      <button
+                        type="button"
+                        className="btn btn-paper btn-sm"
+                        onClick={() => search.variables && search.mutate(search.variables)}
+                      >
+                        Try again
+                      </button>
+                    }
+                  />
+                ) : null}
+
+                {search.isSuccess && search.data.length === 0 ? (
+                  <EmptyState
+                    doodle="bookmark"
+                    title="Nothing new around that search."
+                    body="Either OpenStreetMap came up empty or everywhere it found is already in your log. Try a broader word, a different neighbourhood, or drop a pin."
+                  />
+                ) : null}
+
+                {search.isSuccess && search.data.length > 0 ? (
+                  <ul className="space-y-3" aria-label="Search results">
+                    {search.data.map((place) => (
+                      <li key={place.sourceId}>
+                        <button
+                          type="button"
+                          onClick={() => choose(place)}
+                          className="group flex w-full cursor-pointer items-center justify-between gap-4 border-[1.5px] border-ink bg-cream p-4 text-left shadow-card-sm transition-[transform,box-shadow,background-color] duration-150 hover:-translate-x-0.5 hover:-translate-y-0.5 hover:bg-[#fffdf8] hover:shadow-card"
+                        >
+                          <span className="min-w-0">
+                            <span className="block font-display text-[1.35rem] leading-tight font-medium">{place.name}</span>
+                            <span className="mt-1 block text-sm leading-snug text-ink-soft">
+                              {[place.category, place.address].filter(Boolean).join(" · ") || "No address listed"}
+                            </span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] font-medium tracking-[0.14em] text-ink uppercase">
+                            Pick
+                            <PinIcon className="h-4 w-4 text-stamp" />
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+
+                {search.isIdle ? (
+                  <div className="dotted-panel px-5 py-6 text-[15px] leading-relaxed text-ink-soft">
+                    Nothing saved yet. Search OpenStreetMap above, pick the right one, and jot down why it caught your
+                    eye.
+                  </div>
+                ) : null}
+              </div>
+              <OsmCredit className="mt-4" />
+            </>
+          )}
         </section>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-6" noValidate>

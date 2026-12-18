@@ -12,20 +12,24 @@ const OPTIONS: { value: WouldReturn; label: string; sub: string }[] = [
   { value: "no", label: "No", sub: "once was enough" },
 ];
 
-export type RatingDraft = { rating: number; wouldReturn: WouldReturn; note: string };
+export type RatingDraft = { rating: number; wouldReturn: WouldReturn | null; note: string };
 
 export function RatingForm({
   initial,
   onSave,
   onCancel,
+  askWouldReturn = true,
 }: {
   initial?: VisitRating;
   onSave: (draft: RatingDraft) => Promise<void>;
   onCancel?: () => void;
+  askWouldReturn?: boolean;
 }) {
   const id = useId();
   const [rating, setRating] = useState(initial?.rating ?? 0);
-  const [wouldReturn, setWouldReturn] = useState<WouldReturn | undefined>(initial?.would_return);
+  const [wouldReturn, setWouldReturn] = useState<WouldReturn | undefined>(
+    initial?.would_return ?? undefined,
+  );
   const [note, setNote] = useState(initial?.note ?? "");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,14 +41,14 @@ export function RatingForm({
       setError("Pick a rating from one to five stars first.");
       return;
     }
-    if (!wouldReturn) {
+    if (askWouldReturn && !wouldReturn) {
       setError("Say whether you'd go back: yes, maybe or no.");
       return;
     }
     setPending(true);
     setError(null);
     try {
-      await onSave({ rating, wouldReturn, note });
+      await onSave({ rating, wouldReturn: askWouldReturn ? (wouldReturn ?? null) : null, note });
     } catch (caught) {
       setError(errorText(caught, "Couldn't save your take. Try again."));
       setPending(false);
@@ -77,36 +81,38 @@ export function RatingForm({
         </div>
       </fieldset>
 
-      <fieldset>
-        <legend className="label">Would you go back?</legend>
-        <div className="grid grid-cols-3 gap-2" role="group" aria-label="Would you go back?">
-          {OPTIONS.map((option) => {
-            const selected = wouldReturn === option.value;
-            return (
-              <button
-                key={option.value}
-                type="button"
-                aria-pressed={selected}
-                onClick={() => setWouldReturn(option.value)}
-                className={`flex min-h-[62px] cursor-pointer flex-col items-center justify-center border-[1.5px] px-2 py-2 text-center transition-[transform,box-shadow,background-color,color,border-color] duration-150 ${
-                  selected
-                    ? "-translate-x-px -translate-y-px border-ink bg-ink text-paper shadow-[2px_2px_0_var(--color-stamp)]"
-                    : "border-ink/35 bg-paper text-ink hover:border-ink hover:bg-sun/40"
-                }`}
-              >
-                <span className="text-[15px] leading-tight font-bold">{option.label}</span>
-                <span
-                  className={`mt-0.5 font-mono text-[8.5px] tracking-[0.06em] uppercase ${
-                    selected ? "text-paper/70" : "text-ink-soft"
+      {askWouldReturn ? (
+        <fieldset>
+          <legend className="label">Would you go back?</legend>
+          <div className="grid grid-cols-3 gap-2" role="group" aria-label="Would you go back?">
+            {OPTIONS.map((option) => {
+              const selected = wouldReturn === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setWouldReturn(option.value)}
+                  className={`flex min-h-[62px] cursor-pointer flex-col items-center justify-center border-[1.5px] px-2 py-2 text-center transition-[transform,box-shadow,background-color,color,border-color] duration-150 ${
+                    selected
+                      ? "-translate-x-px -translate-y-px border-ink bg-ink text-paper shadow-[2px_2px_0_var(--color-stamp)]"
+                      : "border-ink/35 bg-paper text-ink hover:border-ink hover:bg-sun/40"
                   }`}
                 >
-                  {option.sub}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </fieldset>
+                  <span className="text-[15px] leading-tight font-bold">{option.label}</span>
+                  <span
+                    className={`mt-0.5 font-mono text-[8.5px] tracking-[0.06em] uppercase ${
+                      selected ? "text-paper/70" : "text-ink-soft"
+                    }`}
+                  >
+                    {option.sub}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+      ) : null}
 
       <div>
         <label htmlFor={`${id}-note`} className="label">

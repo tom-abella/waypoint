@@ -1,13 +1,15 @@
 "use client";
 
 import { createContext, useContext, type ReactNode } from "react";
-import type { Member } from "@/lib/types";
+import type { Member, SpaceKind, SpaceSummary } from "@/lib/types";
 
 type AppContextValue = {
   userId: string;
   email: string;
   spaceId: string;
   spaceName: string;
+  spaceKind: SpaceKind;
+  spaces: SpaceSummary[];
   initialMembers: Member[];
 };
 
